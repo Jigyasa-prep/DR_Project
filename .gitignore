@@ -1,0 +1,10 @@
+
+.venv/
+.venv314/
+__pycache__/
+*.pyc
+data/raw/aptos2019/train_images/
+models/*.pth
+models/*.pt
+.env
+.streamlit/secrets.toml
