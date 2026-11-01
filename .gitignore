@@ -1,10 +1,19 @@
-
+# Virtual environments
 .venv/
 .venv314/
+
+# Python cache
 __pycache__/
 *.pyc
-data/raw/aptos2019/train_images/
+
+# Dataset
+data/raw/
+data/processed/
+
+# Model weights
 models/*.pth
 models/*.pt
+
+# Secrets
 .env
 .streamlit/secrets.toml

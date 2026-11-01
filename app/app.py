@@ -8,7 +8,7 @@ st.set_page_config(
 )
 
 st.title("Diabetic Retinopathy Detection")
-st.write("Welcome! This is our first project website.")
+st.write("Welcome!")
 
 st.subheader("Upload Retinal Image")
 
