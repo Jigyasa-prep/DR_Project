@@ -2,9 +2,12 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from pathlib import Path
-from sklearn.metrics import accuracy_score
+
+from sklearn.metrics import accuracy_score, f1_score
+
 from dataset import RetinalDataset
 from model import DRModel
+
 
 # Project paths
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -18,12 +21,13 @@ MODEL_DIR.mkdir(exist_ok=True)
 # Configuration
 IMAGE_SIZE = 224
 BATCH_SIZE = 4
-EPOCHS = 1
+EPOCHS = 5
 LEARNING_RATE = 0.0001
 
 DEVICE = torch.device("cpu")
 
 print("Using device:", DEVICE)
+
 
 # Load datasets
 train_dataset = RetinalDataset(
@@ -52,6 +56,7 @@ val_loader = DataLoader(
     num_workers=0
 )
 
+
 # Calculate class weights
 class_counts = (
     train_dataset.data["diagnosis"]
@@ -68,6 +73,7 @@ class_weights = class_weights.to(DEVICE)
 
 print("Class weights:", class_weights)
 
+
 # Initialize model
 model = DRModel(num_classes=5).to(DEVICE)
 
@@ -77,6 +83,13 @@ optimizer = torch.optim.AdamW(
     model.parameters(),
     lr=LEARNING_RATE
 )
+
+
+# Best validation loss
+best_val_loss = float("inf")
+
+best_model_path = MODEL_DIR / "best_model.pth"
+
 
 # Training loop
 for epoch in range(EPOCHS):
@@ -110,7 +123,8 @@ for epoch in range(EPOCHS):
         train_predictions.extend(predictions.tolist())
         train_labels.extend(labels.tolist())
 
-        if (batch_idx + 1) % 50 == 0:
+        if (batch_idx + 1) % 100 == 0:
+
             print(
                 f"Batch {batch_idx + 1}/{len(train_loader)} "
                 f"| Loss: {loss.item():.4f}"
@@ -122,6 +136,14 @@ for epoch in range(EPOCHS):
         train_labels,
         train_predictions
     )
+
+    train_f1 = f1_score(
+        train_labels,
+        train_predictions,
+        average="macro",
+        zero_division=0
+    )
+
 
     # Validation
     model.eval()
@@ -155,21 +177,43 @@ for epoch in range(EPOCHS):
         val_predictions
     )
 
-    print(f"Training Loss: {train_loss:.4f}")
-    print(f"Training Accuracy: {train_accuracy:.4f}")
-    print(f"Validation Loss: {val_loss:.4f}")
-    print(f"Validation Accuracy: {val_accuracy:.4f}")
-
-    # Save checkpoint
-    torch.save(
-        {
-            "epoch": epoch + 1,
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "val_accuracy": val_accuracy
-        },
-        MODEL_DIR / "best_model.pth"
+    val_f1 = f1_score(
+        val_labels,
+        val_predictions,
+        average="macro",
+        zero_division=0
     )
 
+
+    # Print results
+    print(f"Training Loss: {train_loss:.4f}")
+    print(f"Training Accuracy: {train_accuracy:.4f}")
+    print(f"Training Macro F1: {train_f1:.4f}")
+
+    print(f"Validation Loss: {val_loss:.4f}")
+    print(f"Validation Accuracy: {val_accuracy:.4f}")
+    print(f"Validation Macro F1: {val_f1:.4f}")
+
+
+    # Save only the best model
+    if val_loss < best_val_loss:
+
+        best_val_loss = val_loss
+
+        torch.save(
+            {
+                "epoch": epoch + 1,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "val_accuracy": val_accuracy,
+                "val_loss": val_loss,
+                "val_macro_f1": val_f1
+            },
+            best_model_path
+        )
+
+        print("Best model checkpoint saved!")
+
+
 print("\nTraining completed!")
-print("Model saved in:", MODEL_DIR / "best_model.pth")
+print("Best model saved at:", best_model_path) 
