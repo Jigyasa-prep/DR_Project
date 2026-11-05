@@ -17,3 +17,13 @@ models/*.pt
 # Secrets
 .env
 .streamlit/secrets.toml
+# Patient data - keep private
+database/
+data/patient_images/
+results/patient_gradcam/
+
+# Other virtual environments
+venv/
+
+# Environment secrets
+.env.*
