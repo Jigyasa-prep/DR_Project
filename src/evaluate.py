@@ -16,7 +16,7 @@ from model import DRModel
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 TEST_CSV = PROJECT_DIR / "data" / "processed" / "test.csv"
-CHECKPOINT = PROJECT_DIR / "models" / "best_model.pth"
+CHECKPOINT = PROJECT_DIR / "models" / "best_model_finetuned.pth"
 RESULTS_DIR = PROJECT_DIR / "results"
 
 RESULTS_DIR.mkdir(exist_ok=True)

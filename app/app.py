@@ -1,4 +1,5 @@
 
+
 import streamlit as st
 import sys
 import json
@@ -6,10 +7,12 @@ import uuid
 import io
 from xml.sax.saxutils import escape
 from pathlib import Path
+from PIL import Image, UnidentifiedImageError
 
-from PIL import Image
+# --------------------------------------------------
+# PROJECT PATHS
+# --------------------------------------------------
 
-# Project paths
 BASE_DIR = Path(__file__).resolve().parent.parent
 SRC_DIR = BASE_DIR / "src"
 
@@ -21,14 +24,19 @@ from database import (
     initialize_database,
     add_patient,
     get_all_patients,
-    get_connection
+    get_connection,
+    register_doctor,
+    login_doctor
 )
 
 # PDF imports
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.styles import (
+    getSampleStyleSheet,
+    ParagraphStyle
+)
 from reportlab.lib.units import inch
 from reportlab.platypus import (
     SimpleDocTemplate,
@@ -39,19 +47,28 @@ from reportlab.platypus import (
     Image as PDFImage
 )
 
-# Directories
+# --------------------------------------------------
+# DIRECTORIES
+# --------------------------------------------------
+
 IMAGE_DIR = BASE_DIR / "data" / "patient_images"
 GRADCAM_DIR = BASE_DIR / "results" / "patient_gradcam"
 
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 GRADCAM_DIR.mkdir(parents=True, exist_ok=True)
 
-# Initialize database
+# --------------------------------------------------
+# DATABASE INITIALIZATION
+# --------------------------------------------------
+
 initialize_database()
 
-# Streamlit configuration
+# --------------------------------------------------
+# STREAMLIT CONFIGURATION
+# --------------------------------------------------
+
 st.set_page_config(
-    page_title="Diabetic Retinopathy Detection",
+    page_title="RetinaAI - Diabetic Retinopathy Detection",
     page_icon="👁️",
     layout="wide"
 )
@@ -65,6 +82,16 @@ CLASS_NAMES = [
 ]
 
 MODEL_PATH = BASE_DIR / "models" / "best_model_finetuned.pth"
+
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+
+if "doctor" not in st.session_state:
+    st.session_state.doctor = None
 
 
 # --------------------------------------------------
@@ -132,7 +159,9 @@ def save_examination(
     """, (
         patient_id,
         predicted_grade,
-        json.dumps([float(p) for p in probabilities]),
+        json.dumps([
+            float(p) for p in probabilities
+        ]),
         eye_side,
         str(image_path.relative_to(BASE_DIR)),
         str(gradcam_path.relative_to(BASE_DIR))
@@ -153,7 +182,8 @@ def display_probabilities(probabilities):
     for index, probability in enumerate(probabilities):
 
         st.write(
-            f"{CLASS_NAMES[index]}: {probability * 100:.2f}%"
+            f"{CLASS_NAMES[index]}: "
+            f"{probability * 100:.2f}%"
         )
 
         st.progress(float(probability))
@@ -204,14 +234,20 @@ def generate_examination_pdf(patient, record):
     story = []
 
     story.append(
-        Paragraph("RetinaAI - Examination Report", title_style)
+        Paragraph(
+            "RetinaAI - Examination Report",
+            title_style
+        )
     )
 
     story.append(Spacer(1, 12))
 
     # Patient information
     story.append(
-        Paragraph("Patient Information", styles["Heading2"])
+        Paragraph(
+            "Patient Information",
+            styles["Heading2"]
+        )
     )
 
     patient_data = [
@@ -219,7 +255,10 @@ def generate_examination_pdf(patient, record):
         ["Patient Name", escape(str(patient[1]))],
         ["Age", str(patient[2])],
         ["Gender", escape(str(patient[3]))],
-        ["Contact", escape(str(patient[4] or "Not provided"))],
+        [
+            "Contact",
+            escape(str(patient[4] or "Not provided"))
+        ],
         [
             "Diabetes History",
             escape(str(patient[5] or "Not specified"))
@@ -232,7 +271,12 @@ def generate_examination_pdf(patient, record):
     )
 
     patient_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EAF0F6")),
+        (
+            "BACKGROUND",
+            (0, 0),
+            (0, -1),
+            colors.HexColor("#EAF0F6")
+        ),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
         ("PADDING", (0, 0), (-1, -1), 8),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE")
@@ -243,7 +287,10 @@ def generate_examination_pdf(patient, record):
 
     # Examination details
     story.append(
-        Paragraph("Examination Details", styles["Heading2"])
+        Paragraph(
+            "Examination Details",
+            styles["Heading2"]
+        )
     )
 
     exam_data = [
@@ -259,7 +306,12 @@ def generate_examination_pdf(patient, record):
     )
 
     exam_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EAF0F6")),
+        (
+            "BACKGROUND",
+            (0, 0),
+            (0, -1),
+            colors.HexColor("#EAF0F6")
+        ),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
         ("PADDING", (0, 0), (-1, -1), 8)
     ]))
@@ -269,7 +321,10 @@ def generate_examination_pdf(patient, record):
 
     # Probability distribution
     story.append(
-        Paragraph("Class Probability Distribution", styles["Heading2"])
+        Paragraph(
+            "Class Probability Distribution",
+            styles["Heading2"]
+        )
     )
 
     probability_data = [
@@ -289,7 +344,12 @@ def generate_examination_pdf(patient, record):
     )
 
     probability_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#17365D")),
+        (
+            "BACKGROUND",
+            (0, 0),
+            (-1, 0),
+            colors.HexColor("#17365D")
+        ),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
         ("PADDING", (0, 0), (-1, -1), 8)
@@ -298,9 +358,12 @@ def generate_examination_pdf(patient, record):
     story.append(probability_table)
     story.append(Spacer(1, 18))
 
-    # Images
+    # Original and Grad-CAM images
     story.append(
-        Paragraph("Retinal Image and Grad-CAM", styles["Heading2"])
+        Paragraph(
+            "Retinal Image and Grad-CAM",
+            styles["Heading2"]
+        )
     )
 
     def add_report_image(relative_path, caption):
@@ -312,12 +375,12 @@ def generate_examination_pdf(patient, record):
                     styles["Normal"]
                 )
             )
-            story.append(Spacer(1, 10))
             return
 
-        file_path = (BASE_DIR / relative_path).resolve()
+        file_path = (
+            BASE_DIR / relative_path
+        ).resolve()
 
-        # Ensure image belongs to this project
         if not file_path.is_relative_to(BASE_DIR.resolve()):
             story.append(
                 Paragraph(
@@ -334,7 +397,6 @@ def generate_examination_pdf(patient, record):
                     styles["Normal"]
                 )
             )
-            story.append(Spacer(1, 10))
             return
 
         try:
@@ -376,12 +438,18 @@ def generate_examination_pdf(patient, record):
                 )
             )
 
-    add_report_image(image_path, "Original Retinal Image")
-    add_report_image(gradcam_path, "Grad-CAM Visualization")
+    add_report_image(
+        image_path,
+        "Original Retinal Image"
+    )
+
+    add_report_image(
+        gradcam_path,
+        "Grad-CAM Visualization"
+    )
 
     story.append(Spacer(1, 10))
 
-    # Medical disclaimer
     story.append(
         Paragraph(
             "<b>Disclaimer:</b> This report is generated by an "
@@ -400,14 +468,185 @@ def generate_examination_pdf(patient, record):
     return buffer.getvalue()
 
 
-# --------------------------------------------------
-# APPLICATION HEADER
-# --------------------------------------------------
+# ==================================================
+# DOCTOR AUTHENTICATION
+# ==================================================
 
-st.title("👁️ Diabetic Retinopathy Detection")
+if not st.session_state.logged_in:
+
+    st.title("👁️ RetinaAI - Doctor Portal")
+
+    st.write(
+        "Medical Professional Authentication"
+    )
+
+    st.info(
+        "Please login or register to access the application."
+    )
+
+    login_tab, register_tab = st.tabs([
+        "Doctor Login",
+        "Doctor Registration"
+    ])
+
+    # ----------------------------------------------
+    # DOCTOR LOGIN
+    # ----------------------------------------------
+
+    with login_tab:
+
+        st.subheader("Login to Your Account")
+
+        with st.form("doctor_login_form"):
+
+            email = st.text_input(
+                "Email Address"
+            )
+
+            password = st.text_input(
+                "Password",
+                type="password"
+            )
+
+            login_submit = st.form_submit_button(
+                "Login",
+                type="primary"
+            )
+
+            if login_submit:
+
+                if not email.strip() or not password:
+
+                    st.error(
+                        "Please enter email and password."
+                    )
+
+                else:
+
+                    try:
+
+                        doctor = login_doctor(
+                            email,
+                            password
+                        )
+
+                        if doctor is not None:
+
+                            st.session_state.logged_in = True
+                            st.session_state.doctor = doctor
+
+                            st.success(
+                                "Login successful!"
+                            )
+
+                            st.rerun()
+
+                        else:
+
+                            st.error(
+                                "Invalid email or password."
+                            )
+
+                    except Exception as error:
+
+                        st.error(
+                            f"Login failed: {error}"
+                        )
+
+    # ----------------------------------------------
+    # DOCTOR REGISTRATION
+    # ----------------------------------------------
+
+    with register_tab:
+
+        st.subheader("Create Doctor Account")
+
+        with st.form("doctor_registration_form"):
+
+            doctor_name = st.text_input(
+                "Full Name"
+            )
+
+            doctor_email = st.text_input(
+                "Email Address"
+            )
+
+            doctor_password = st.text_input(
+                "Create Password",
+                type="password"
+            )
+
+            confirm_password = st.text_input(
+                "Confirm Password",
+                type="password"
+            )
+
+            register_submit = st.form_submit_button(
+                "Register",
+                type="primary"
+            )
+
+            if register_submit:
+
+                if (
+                    not doctor_name.strip()
+                    or not doctor_email.strip()
+                    or not doctor_password
+                ):
+
+                    st.error(
+                        "Please fill all required fields."
+                    )
+
+                elif doctor_password != confirm_password:
+
+                    st.error(
+                        "Passwords do not match."
+                    )
+
+                else:
+
+                    try:
+
+                        success, message = register_doctor(
+                            doctor_name,
+                            doctor_email,
+                            doctor_password
+                        )
+
+                        if success:
+
+                            st.success(message)
+
+                            st.info(
+                                "Registration completed. "
+                                "Please login using your account."
+                            )
+
+                        else:
+
+                            st.error(message)
+
+                    except Exception as error:
+
+                        st.error(
+                            f"Registration failed: {error}"
+                        )
+
+    st.stop()
+
+
+# ==================================================
+# AUTHENTICATED APPLICATION
+# ==================================================
+
+st.title(
+    "👁️ RetinaAI - Diabetic Retinopathy Detection"
+)
 
 st.write(
-    "AI-based retinal image analysis using MobileViT-S and Grad-CAM."
+    "AI-based retinal image analysis using "
+    "MobileViT-S and Grad-CAM."
 )
 
 st.info(
@@ -415,10 +654,33 @@ st.info(
     "This application is not intended for medical diagnosis."
 )
 
+# Sidebar doctor information and logout
+with st.sidebar:
 
-# --------------------------------------------------
+    st.success(
+        f"Logged in: {st.session_state.doctor['name']}"
+    )
+
+    st.caption(
+        f"Role: {st.session_state.doctor['role']}"
+    )
+
+    st.divider()
+
+    if st.button(
+        "Logout",
+        use_container_width=True
+    ):
+
+        st.session_state.logged_in = False
+        st.session_state.doctor = None
+
+        st.rerun()
+
+
+# ==================================================
 # NAVIGATION
-# --------------------------------------------------
+# ==================================================
 
 page = st.sidebar.radio(
     "Navigation",
@@ -431,9 +693,9 @@ page = st.sidebar.radio(
 )
 
 
-# --------------------------------------------------
+# ==================================================
 # DASHBOARD
-# --------------------------------------------------
+# ==================================================
 
 if page == "Dashboard":
 
@@ -444,15 +706,25 @@ if page == "Dashboard":
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT COUNT(*) FROM examinations")
+    cursor.execute(
+        "SELECT COUNT(*) FROM examinations"
+    )
+
     examination_count = cursor.fetchone()[0]
 
     conn.close()
 
     col1, col2 = st.columns(2)
 
-    col1.metric("Registered Patients", len(patients))
-    col2.metric("Total Examinations", examination_count)
+    col1.metric(
+        "Registered Patients",
+        len(patients)
+    )
+
+    col2.metric(
+        "Total Examinations",
+        examination_count
+    )
 
     st.subheader("About the System")
 
@@ -472,19 +744,23 @@ if page == "Dashboard":
     )
 
 
-# --------------------------------------------------
+# ==================================================
 # PATIENT REGISTRATION
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Patient Registration":
 
     st.header("Patient Registration")
 
-    st.write("Enter patient information below.")
+    st.write(
+        "Enter patient information below."
+    )
 
     with st.form("patient_registration_form"):
 
-        name = st.text_input("Patient Name")
+        name = st.text_input(
+            "Patient Name"
+        )
 
         age = st.number_input(
             "Age",
@@ -498,20 +774,26 @@ elif page == "Patient Registration":
             ["Male", "Female", "Other"]
         )
 
-        contact = st.text_input("Contact Number")
+        contact = st.text_input(
+            "Contact Number"
+        )
 
         diabetes_history = st.selectbox(
             "Diabetes History",
             ["Yes", "No", "Not specified"]
         )
 
-        submitted = st.form_submit_button("Register Patient")
+        submitted = st.form_submit_button(
+            "Register Patient"
+        )
 
         if submitted:
 
             if not name.strip():
 
-                st.error("Please enter the patient name.")
+                st.error(
+                    "Please enter the patient name."
+                )
 
             else:
 
@@ -532,12 +814,14 @@ elif page == "Patient Registration":
 
                 except Exception as error:
 
-                    st.error(f"Registration failed: {error}")
+                    st.error(
+                        f"Registration failed: {error}"
+                    )
 
 
-# --------------------------------------------------
+# ==================================================
 # EYE EXAMINATION
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Eye Examination":
 
@@ -569,9 +853,17 @@ elif page == "Eye Examination":
 
     patient = patient_options[selected_patient_id]
 
-    st.write(f"**Patient:** {patient[1]}")
-    st.write(f"**Age:** {patient[2]}")
-    st.write(f"**Gender:** {patient[3]}")
+    st.write(
+        f"**Patient:** {patient[1]}"
+    )
+
+    st.write(
+        f"**Age:** {patient[2]}"
+    )
+
+    st.write(
+        f"**Gender:** {patient[3]}"
+    )
 
     st.divider()
 
@@ -589,115 +881,160 @@ elif page == "Eye Examination":
 
     if uploaded_file is not None:
 
-        image = Image.open(uploaded_file).convert("RGB")
+        try:
 
-        st.image(
-            image,
-            caption=f"Uploaded {eye_side} Image",
-            width=400
-        )
+            image = Image.open(uploaded_file).convert("RGB")
 
-        if st.button(
-            "Analyze Retinal Image",
-            type="primary"
-        ):
-
-            if not MODEL_PATH.exists():
-
-                st.error("Model checkpoint not found!")
-                st.stop()
-
-            unique_id = uuid.uuid4().hex[:10]
-
-            eye_name = eye_side.lower().replace(" ", "_")
-
-            image_path = IMAGE_DIR / (
-                f"patient_{selected_patient_id}_{eye_name}_{unique_id}.png"
+            st.image(
+                image,
+                caption=f"Uploaded {eye_side} Image",
+                width=400
             )
 
-            gradcam_path = GRADCAM_DIR / (
-                f"patient_{selected_patient_id}_{eye_name}_{unique_id}.png"
-            )
+            if st.button(
+                "Analyze Retinal Image",
+                type="primary"
+            ):
 
-            try:
+                if not MODEL_PATH.exists():
 
-                image.save(image_path)
+                    st.error(
+                        "Model checkpoint not found!"
+                    )
 
-                with st.spinner(
-                    "Analyzing retinal image. Please wait..."
-                ):
+                    st.stop()
 
-                    predicted_class, probabilities, overlay = (
-                        create_gradcam(
+                unique_id = uuid.uuid4().hex[:10]
+
+                eye_name = (
+                    eye_side.lower().replace(" ", "_")
+                )
+
+                image_path = IMAGE_DIR / (
+                    f"patient_{selected_patient_id}_"
+                    f"{eye_name}_{unique_id}.png"
+                )
+
+                gradcam_path = GRADCAM_DIR / (
+                    f"patient_{selected_patient_id}_"
+                    f"{eye_name}_{unique_id}.png"
+                )
+
+                try:
+
+                    image.save(image_path)
+
+                    with st.spinner(
+                        "Analyzing retinal image. Please wait..."
+                    ):
+
+                        (
+                            predicted_class,
+                            probabilities,
+                            overlay
+                        ) = create_gradcam(
                             str(image_path),
                             str(MODEL_PATH)
                         )
+
+                    Image.fromarray(
+                        overlay.astype("uint8")
+                    ).save(gradcam_path)
+
+                    predicted_grade = CLASS_NAMES[
+                        predicted_class
+                    ]
+
+                    examination_id = save_examination(
+                        selected_patient_id,
+                        eye_side,
+                        predicted_grade,
+                        probabilities,
+                        image_path,
+                        gradcam_path
                     )
 
-                Image.fromarray(
-                    overlay.astype("uint8")
-                ).save(gradcam_path)
+                    st.success(
+                        "Examination completed and saved!"
+                    )
 
-                predicted_grade = CLASS_NAMES[predicted_class]
+                    st.subheader(
+                        "Prediction Result"
+                    )
 
-                examination_id = save_examination(
-                    selected_patient_id,
-                    eye_side,
-                    predicted_grade,
-                    probabilities,
-                    image_path,
-                    gradcam_path
-                )
+                    st.write(
+                        f"**Patient ID:** {selected_patient_id}"
+                    )
 
-                st.success("Examination completed and saved!")
+                    st.write(
+                        f"**Eye:** {eye_side}"
+                    )
 
-                st.subheader("Prediction Result")
+                    st.write(
+                        f"**Predicted DR Grade:** {predicted_grade}"
+                    )
 
-                st.write(f"**Patient ID:** {selected_patient_id}")
-                st.write(f"**Eye:** {eye_side}")
-                st.write(f"**Predicted DR Grade:** {predicted_grade}")
-                st.write(f"**Examination ID:** {examination_id}")
+                    st.write(
+                        f"**Examination ID:** {examination_id}"
+                    )
 
-                display_probabilities(probabilities)
+                    display_probabilities(
+                        probabilities
+                    )
 
-                st.subheader("Grad-CAM Visualization")
+                    st.subheader(
+                        "Grad-CAM Visualization"
+                    )
 
-                st.image(
-                    overlay,
-                    caption=f"{eye_side} Grad-CAM Heatmap",
-                    width=450
-                )
+                    st.image(
+                        overlay,
+                        caption=f"{eye_side} Grad-CAM Heatmap",
+                        width=450
+                    )
 
-                st.caption(
-                    "The heatmap highlights regions that influenced "
-                    "the model prediction. It is not lesion segmentation "
-                    "or proof of disease."
-                )
+                    st.caption(
+                        "The heatmap highlights regions that influenced "
+                        "the model prediction. It is not lesion segmentation "
+                        "or proof of disease."
+                    )
 
-            except Exception as error:
+                except Exception as error:
 
-                st.error(f"Analysis failed: {error}")
+                    st.error(
+                        f"Analysis failed: {error}"
+                    )
 
-                if image_path.exists():
-                    image_path.unlink(missing_ok=True)
+                    if image_path.exists():
+                        image_path.unlink(missing_ok=True)
 
-                if gradcam_path.exists():
-                    gradcam_path.unlink(missing_ok=True)
+                    if gradcam_path.exists():
+                        gradcam_path.unlink(missing_ok=True)
+
+        except (UnidentifiedImageError, OSError, ValueError):
+
+            st.error(
+                "Unable to read this image. Please upload a valid image."
+            )
 
 
-# --------------------------------------------------
+# ==================================================
 # PATIENT HISTORY
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Patient History":
 
-    st.header("Patient Examination History")
+    st.header(
+        "Patient Examination History"
+    )
 
     patients = get_all_patients()
 
     if not patients:
 
-        st.warning("No registered patients found.")
+        st.warning(
+            "No registered patients found."
+        )
+
         st.stop()
 
     patient_options = {
@@ -716,22 +1053,41 @@ elif page == "Patient History":
 
     patient = patient_options[selected_patient_id]
 
-    st.subheader("Patient Information")
+    st.subheader(
+        "Patient Information"
+    )
 
     col1, col2 = st.columns(2)
 
-    col1.write(f"**Name:** {patient[1]}")
-    col1.write(f"**Age:** {patient[2]}")
-    col2.write(f"**Gender:** {patient[3]}")
-    col2.write(f"**Contact:** {patient[4]}")
+    col1.write(
+        f"**Name:** {patient[1]}"
+    )
 
-    st.write(f"**Diabetes History:** {patient[5]}")
+    col1.write(
+        f"**Age:** {patient[2]}"
+    )
+
+    col2.write(
+        f"**Gender:** {patient[3]}"
+    )
+
+    col2.write(
+        f"**Contact:** {patient[4]}"
+    )
+
+    st.write(
+        f"**Diabetes History:** {patient[5]}"
+    )
 
     st.divider()
 
-    records = get_patient_history(selected_patient_id)
+    records = get_patient_history(
+        selected_patient_id
+    )
 
-    st.subheader("Previous Examinations")
+    st.subheader(
+        "Previous Examinations"
+    )
 
     if not records:
 
@@ -741,7 +1097,9 @@ elif page == "Patient History":
 
     else:
 
-        st.write(f"Total examinations: {len(records)}")
+        st.write(
+            f"Total examinations: {len(records)}"
+        )
 
         for record in records:
 
@@ -760,22 +1118,41 @@ elif page == "Patient History":
                 f"{eye_side} | {predicted_grade} | {examined_at}"
             ):
 
-                st.write(f"**Eye:** {eye_side}")
-                st.write(f"**Predicted Grade:** {predicted_grade}")
-                st.write(f"**Date:** {examined_at}")
+                st.write(
+                    f"**Eye:** {eye_side}"
+                )
+
+                st.write(
+                    f"**Predicted Grade:** {predicted_grade}"
+                )
+
+                st.write(
+                    f"**Date:** {examined_at}"
+                )
 
                 try:
 
-                    probabilities = json.loads(probabilities_json)
+                    probabilities = json.loads(
+                        probabilities_json
+                    )
 
-                    display_probabilities(probabilities)
+                    display_probabilities(
+                        probabilities
+                    )
 
                 except (ValueError, TypeError, IndexError):
 
-                    st.warning("Probability data could not be read.")
+                    st.warning(
+                        "Probability data could not be read."
+                    )
 
-                original_path = BASE_DIR / image_path
-                heatmap_path = BASE_DIR / gradcam_path
+                original_path = (
+                    BASE_DIR / image_path
+                )
+
+                heatmap_path = (
+                    BASE_DIR / gradcam_path
+                )
 
                 col1, col2 = st.columns(2)
 
@@ -792,11 +1169,12 @@ elif page == "Patient History":
                     col2.image(
                         str(heatmap_path),
                         caption="Grad-CAM Visualization",
-                        use_container_width=True
+                        width="stretch"
                     )
 
-                # PDF Download
                 st.divider()
+
+                # PDF DOWNLOAD
 
                 try:
 
