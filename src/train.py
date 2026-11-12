@@ -1,15 +1,17 @@
+
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from pathlib import Path
-
 from sklearn.metrics import accuracy_score, f1_score
+import pandas as pd
 
 from dataset import RetinalDataset
 from model import DRModel
 
 
-# Project paths
+# ---------------- PROJECT SETTINGS ----------------
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 TRAIN_CSV = PROJECT_DIR / "data" / "processed" / "train.csv"
@@ -18,18 +20,23 @@ VAL_CSV = PROJECT_DIR / "data" / "processed" / "val.csv"
 MODEL_DIR = PROJECT_DIR / "models"
 MODEL_DIR.mkdir(exist_ok=True)
 
-# Configuration
 IMAGE_SIZE = 224
 BATCH_SIZE = 4
-EPOCHS = 5
-LEARNING_RATE = 0.0001
+EPOCHS = 10
+
+BACKBONE_LR = 0.000003
+HEAD_LR = 0.00003
 
 DEVICE = torch.device("cpu")
+INITIAL_MODEL_PATH = MODEL_DIR / "best_model_finetuned.pth"
+BEST_MODEL_PATH = MODEL_DIR / "best_model_augmented.pth"
+HISTORY_PATH = PROJECT_DIR / "results" / "augmented_training_history.csv"
 
 print("Using device:", DEVICE)
 
 
-# Load datasets
+# ---------------- DATASETS ----------------
+
 train_dataset = RetinalDataset(
     TRAIN_CSV,
     image_size=IMAGE_SIZE,
@@ -57,7 +64,8 @@ val_loader = DataLoader(
 )
 
 
-# Calculate class weights
+# ---------------- CLASS WEIGHTS ----------------
+
 class_counts = (
     train_dataset.data["diagnosis"]
     .value_counts()
@@ -74,24 +82,69 @@ class_weights = class_weights.to(DEVICE)
 print("Class weights:", class_weights)
 
 
-# Initialize model
+# ---------------- MODEL ----------------
+
 model = DRModel(num_classes=5).to(DEVICE)
+if not INITIAL_MODEL_PATH.exists():
+    raise FileNotFoundError(
+        f"Previous model not found: {INITIAL_MODEL_PATH}"
+    )
+
+checkpoint = torch.load(
+    INITIAL_MODEL_PATH,
+    map_location=DEVICE
+)
+
+model.load_state_dict(checkpoint["model_state_dict"])
+
+print("Previous fine-tuned model loaded successfully!")
+
+# Separate classification head and backbone parameters
+classifier = model.model.get_classifier()
+head_parameters = list(classifier.parameters())
+
+head_parameter_ids = {
+    id(parameter) for parameter in head_parameters
+}
+
+backbone_parameters = [
+    parameter
+    for parameter in model.parameters()
+    if id(parameter) not in head_parameter_ids
+]
+
+optimizer = torch.optim.AdamW(
+    [
+        {
+            "params": backbone_parameters,
+            "lr": BACKBONE_LR
+        },
+        {
+            "params": head_parameters,
+            "lr": HEAD_LR
+        }
+    ],
+    weight_decay=0.01
+)
 
 criterion = nn.CrossEntropyLoss(weight=class_weights)
 
-optimizer = torch.optim.AdamW(
-    model.parameters(),
-    lr=LEARNING_RATE
+scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+    optimizer,
+    mode="max",
+    factor=0.5,
+    patience=1
 )
 
 
-# Best validation loss
-best_val_loss = float("inf")
+# ---------------- TRAINING ----------------
 
-best_model_path = MODEL_DIR / "best_model.pth"
+best_val_f1 = -1.0
+early_stopping_patience = 3
+epochs_without_improvement = 0
 
+history = []
 
-# Training loop
 for epoch in range(EPOCHS):
 
     model.train()
@@ -110,7 +163,6 @@ for epoch in range(EPOCHS):
         optimizer.zero_grad()
 
         outputs = model(images)
-
         loss = criterion(outputs, labels)
 
         loss.backward()
@@ -124,10 +176,9 @@ for epoch in range(EPOCHS):
         train_labels.extend(labels.tolist())
 
         if (batch_idx + 1) % 100 == 0:
-
             print(
-                f"Batch {batch_idx + 1}/{len(train_loader)} "
-                f"| Loss: {loss.item():.4f}"
+                f"Training batch {batch_idx + 1}/"
+                f"{len(train_loader)} | Loss: {loss.item():.4f}"
             )
 
     train_loss = running_loss / len(train_loader)
@@ -145,7 +196,8 @@ for epoch in range(EPOCHS):
     )
 
 
-    # Validation
+    # ---------------- VALIDATION ----------------
+
     model.eval()
 
     val_loss = 0.0
@@ -160,7 +212,6 @@ for epoch in range(EPOCHS):
             labels = labels.to(DEVICE)
 
             outputs = model(images)
-
             loss = criterion(outputs, labels)
 
             val_loss += loss.item()
@@ -185,20 +236,49 @@ for epoch in range(EPOCHS):
     )
 
 
-    # Print results
-    print(f"Training Loss: {train_loss:.4f}")
-    print(f"Training Accuracy: {train_accuracy:.4f}")
-    print(f"Training Macro F1: {train_f1:.4f}")
+    # ---------------- EPOCH RESULTS ----------------
+
+    print(f"Train Loss: {train_loss:.4f}")
+    print(f"Train Accuracy: {train_accuracy:.4f}")
+    print(f"Train Macro F1: {train_f1:.4f}")
 
     print(f"Validation Loss: {val_loss:.4f}")
     print(f"Validation Accuracy: {val_accuracy:.4f}")
     print(f"Validation Macro F1: {val_f1:.4f}")
 
+    current_backbone_lr = optimizer.param_groups[0]["lr"]
+    current_head_lr = optimizer.param_groups[1]["lr"]
 
-    # Save only the best model
-    if val_loss < best_val_loss:
+    print("Backbone LR:", current_backbone_lr)
+    print("Head LR:", current_head_lr)
 
-        best_val_loss = val_loss
+
+    # ---------------- SAVE TRAINING HISTORY ----------------
+
+    history.append({
+        "epoch": epoch + 1,
+        "train_loss": train_loss,
+        "train_accuracy": train_accuracy,
+        "train_macro_f1": train_f1,
+        "val_loss": val_loss,
+        "val_accuracy": val_accuracy,
+        "val_macro_f1": val_f1
+    })
+
+    HISTORY_PATH.parent.mkdir(exist_ok=True)
+
+    pd.DataFrame(history).to_csv(
+        HISTORY_PATH,
+        index=False
+    )
+
+
+    # ---------------- SAVE BEST MODEL ----------------
+
+    if val_f1 > best_val_f1:
+
+        best_val_f1 = val_f1
+        epochs_without_improvement = 0
 
         torch.save(
             {
@@ -206,14 +286,36 @@ for epoch in range(EPOCHS):
                 "model_state_dict": model.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),
                 "val_accuracy": val_accuracy,
-                "val_loss": val_loss,
-                "val_macro_f1": val_f1
+                "val_macro_f1": val_f1,
+                "val_loss": val_loss
             },
-            best_model_path
+            BEST_MODEL_PATH
         )
 
-        print("Best model checkpoint saved!")
+        print("Best improved model saved!")
+
+    else:
+
+        epochs_without_improvement += 1
+        print(
+            "No validation Macro F1 improvement:",
+            epochs_without_improvement
+        )
+
+
+    # Scheduler updates using validation Macro F1
+    scheduler.step(val_f1)
+
+
+    # ---------------- EARLY STOPPING ----------------
+
+    if epochs_without_improvement >= early_stopping_patience:
+
+        print("\nEarly stopping triggered.")
+        break
 
 
 print("\nTraining completed!")
-print("Best model saved at:", best_model_path) 
+print("Best Validation Macro F1:", best_val_f1)
+print("New model saved at:", BEST_MODEL_PATH)
+print("Training history saved at:", HISTORY_PATH)
