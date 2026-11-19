@@ -1,3 +1,4 @@
+
 import torch
 import torch.nn as nn
 import timm
@@ -5,13 +6,15 @@ import timm
 
 class DRModel(nn.Module):
 
-    def __init__(self, num_classes=5):
+    def __init__(self, num_classes=5, pretrained=True):
         super(DRModel, self).__init__()
 
-        # Load pretrained MobileViT
+        # Load MobileViT-S
+        # pretrained=True  : Load ImageNet pretrained weights (training)
+        # pretrained=False : Do not download weights (checkpoint evaluation)
         self.model = timm.create_model(
             "mobilevit_s",
-            pretrained=True,
+            pretrained=pretrained,
             num_classes=num_classes
         )
 
@@ -21,12 +24,16 @@ class DRModel(nn.Module):
 
 if __name__ == "__main__":
 
-    model = DRModel(num_classes=5)
+    # Test model without downloading pretrained weights
+    model = DRModel(
+        num_classes=5,
+        pretrained=False
+    )
 
-    # Test model
     dummy_input = torch.randn(2, 3, 224, 224)
 
     output = model(dummy_input)
 
     print("Model output shape:", output.shape)
-    print("MobileViT model working successfully!")
+    print("Expected output shape: (2, 5)")
+    print("MobileViT-S model working successfully!")
